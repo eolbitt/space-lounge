@@ -32,9 +32,27 @@ const VISIT_LOG_MIN = 8;
 const VISIT_KEYS_MAX = 500;
 const visits = new Map();
 
+/** Where a non-browser visitor runs: its address, and the zone if it is a Cloudflare Worker. */
+function visitorOrigin(req) {
+  const pick = (name) => String(req.headers[name] || "").slice(0, 100);
+  return {
+    ip: pick("cf-connecting-ip") || pick("x-forwarded-for").split(",")[0],
+    country: pick("cf-ipcountry"),
+    worker: pick("cf-worker"),
+    via: pick("via"),
+    from: pick("from"),
+    referer: pick("referer"),
+  };
+}
+
 function countVisit(req) {
   const agent = String(req.headers["user-agent"] || "(none)").slice(0, 200);
-  const key = JSON.stringify([req.method, String(req.url).slice(0, 100), agent]);
+  const parts = [req.method, String(req.url).slice(0, 100), agent];
+  // Browsers are people: never log their address
+  if (!agent.startsWith("Mozilla/") && !agent.startsWith("Render/")) {
+    parts.push(visitorOrigin(req));
+  }
+  const key = JSON.stringify(parts);
   if (visits.has(key) || visits.size < VISIT_KEYS_MAX) {
     visits.set(key, (visits.get(key) || 0) + 1);
   }
