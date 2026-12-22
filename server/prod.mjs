@@ -23,7 +23,32 @@ const handle = app.getRequestHandler();
 
 await app.prepare();
 
+/**
+ * Name automated visitors: an uptime pinger keeps the free instance awake all month.
+ * Every 10 minutes, log whoever asked for the same path about once a minute or more.
+ */
+const VISIT_WINDOW_MS = 10 * 60_000;
+const VISIT_LOG_MIN = 8;
+const VISIT_KEYS_MAX = 500;
+const visits = new Map();
+
+function countVisit(req) {
+  const agent = String(req.headers["user-agent"] || "(none)").slice(0, 200);
+  const key = JSON.stringify([req.method, String(req.url).slice(0, 100), agent]);
+  if (visits.has(key) || visits.size < VISIT_KEYS_MAX) {
+    visits.set(key, (visits.get(key) || 0) + 1);
+  }
+}
+
+setInterval(() => {
+  for (const [key, count] of visits) {
+    if (count >= VISIT_LOG_MIN) console.log(`[visits] ${count}x/10min ${key}`);
+  }
+  visits.clear();
+}, VISIT_WINDOW_MS);
+
 const server = createServer((req, res) => {
+  countVisit(req);
   const parsedUrl = parse(req.url, true);
   handle(req, res, parsedUrl);
 });
