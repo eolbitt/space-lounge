@@ -31,8 +31,8 @@ npm run start:prod   # http + /ws  (PORT 기본 43127)
 ## 공개 배포 (Render)
 
 - **GitHub:** https://github.com/eolbitt/space-lounge
-- **URL:** https://space-lounge-55de.onrender.com
-- **WebSocket:** `wss://space-lounge-55de.onrender.com/ws` (same-origin)
+- **URL:** https://space-lounge-4urx.onrender.com
+- **WebSocket:** `wss://space-lounge-4urx.onrender.com/ws` (same-origin)
 - 계정: Render `eolbitt@gmail.com` · free web `space-lounge` · **Git 빌드** (`main` + `render.yaml` / `start:prod`)
 - ttl.sh 이미지 배포는 제거됨
 
