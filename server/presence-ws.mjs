@@ -9,6 +9,7 @@ import {
   applyFlagWrite,
   flagsSyncPayload,
   ingestFlag,
+  onFlagsLoaded,
 } from "./flags-store.mjs";
 
 const PORT = Number(process.env.WS_PORT || 43128);
@@ -34,6 +35,8 @@ function send(socket, obj) {
     socket.send(JSON.stringify(obj));
   }
 }
+
+onFlagsLoaded(() => broadcast(JSON.stringify(flagsSyncPayload())));
 
 wss.on("connection", (socket) => {
   // Catch new joiner up on current flags

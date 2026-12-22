@@ -25,3 +25,8 @@ services:
         value: "20"
       - key: NODE_ENV
         value: production
+      # Planet flag storage — enter in the Dashboard (see README)
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false

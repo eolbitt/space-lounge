@@ -2,11 +2,13 @@
  * Shared planet flags for the presence relay.
  * 1‑min forced lock after write → then overwrite allowed. Never auto-deletes by time.
  * Disk: data/flags.json holds **one current flag per planetId only** — overwrite replaces
- * the previous text in place (no history / append log). Render Free disk may be ephemeral.
+ * the previous text in place (no history / append log). Render Free disk is ephemeral,
+ * so when Supabase is configured (flags-db.mjs) it is the durable copy.
  */
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import { dbEnabled, fetchFlags, upsertFlags } from "./flags-db.mjs";
 
 export const FLAG_MAX_CHARS = 10;
 export const FLAG_LOCK_MS = 60_000;
@@ -29,6 +31,18 @@ const flags = new Map();
  *   stable: boolean,
  * }} PlanetFlag
  */
+
+/** Planets that can hold a flag — keep in step with PLANET_SITES in src/lib/planetFlags.ts. */
+const PLANET_IDS = new Set([
+  "mercury", "venus", "earth", "mars", "jupiter",
+  "saturn", "uranus", "neptune", "moon", "sun",
+]);
+/** Client clocks may run a little ahead; anything further is not stored durably. */
+const MAX_CLOCK_SKEW_MS = 5 * 60_000;
+const DB_RETRY_MIN_MS = 2_000;
+const DB_RETRY_MAX_MS = 5 * 60_000;
+/** Re-read while awake: also counts as activity, so Supabase Free is not paused. */
+const DB_REFRESH_MS = 6 * 60 * 60_000;
 
 let persistTimer = null;
 let loaded = false;
@@ -96,6 +110,95 @@ function persistFlagsNow() {
   }
 }
 
+/** Planet ids whose current flag is not in the database yet. */
+const dirty = new Set();
+let dbBusy = false;
+let dbTimer = null;
+let dbRetryMs = 0;
+let nextDbLoadAt = 0;
+let onDbFlags = () => {};
+
+/** Called when flags arrive from the database, so relays can push them to open clients. */
+export function onFlagsLoaded(callback) {
+  onDbFlags = callback;
+}
+
+/** One row Postgres rejects would block the whole batch, so filter those out here. */
+function isStorable(flag) {
+  return (
+    [flag.text, flag.authorId].every((v) => v.isWellFormed() && !v.includes("\0")) &&
+    PLANET_IDS.has(flag.planetId) &&
+    flag.authorId.length <= 64 &&
+    flag.updatedAt > 0 &&
+    flag.updatedAt <= Date.now() + MAX_CLOCK_SKEW_MS
+  );
+}
+
+/** Newest write per planet wins. Returns true when a database flag replaced ours. */
+function mergeFromDb(rows) {
+  const stored = new Map(rows.map((row) => [row.planetId, row.updatedAt]));
+  let changed = false;
+  for (const row of rows) {
+    const prev = flags.get(row.planetId);
+    if (prev && isStorable(prev) && prev.updatedAt >= row.updatedAt) continue;
+    const flag = normalizeFlag(row);
+    if (!flag) continue;
+    flags.set(flag.planetId, flag);
+    changed = true;
+  }
+  dirty.clear();
+  for (const flag of flags.values()) {
+    if (isStorable(flag) && stored.get(flag.planetId) !== flag.updatedAt) {
+      dirty.add(flag.planetId);
+    }
+  }
+  return changed;
+}
+
+function scheduleDbSync(delay) {
+  clearTimeout(dbTimer);
+  dbTimer = setTimeout(syncDb, delay);
+}
+
+/** Load first, then write: a freshly restarted server must not overwrite newer rows. */
+async function syncDb() {
+  dbBusy = true;
+  try {
+    if (Date.now() >= nextDbLoadAt) {
+      const rows = await fetchFlags();
+      nextDbLoadAt = Date.now() + DB_REFRESH_MS;
+      console.log(`[flags] loaded ${rows.length} from Supabase`);
+      if (mergeFromDb(rows)) {
+        persistFlagsNow();
+        onDbFlags();
+      }
+    }
+    const batch = [...dirty].map((id) => flags.get(id));
+    if (batch.length) {
+      await upsertFlags(batch);
+      for (const f of batch) {
+        // Still dirty if it was overwritten while the request was in flight
+        if (flags.get(f.planetId).updatedAt === f.updatedAt) dirty.delete(f.planetId);
+      }
+    }
+    dbRetryMs = 0;
+    scheduleDbSync(dirty.size ? 0 : Math.max(0, nextDbLoadAt - Date.now()));
+  } catch (err) {
+    dbRetryMs = Math.min(dbRetryMs * 2 || DB_RETRY_MIN_MS, DB_RETRY_MAX_MS);
+    console.warn("[flags] Supabase sync failed, will retry:", err?.message || err);
+    scheduleDbSync(dbRetryMs);
+  } finally {
+    dbBusy = false;
+  }
+}
+
+/** Queue a changed flag for the database. A running or backed-off sync picks it up. */
+function scheduleDbWrite(flag) {
+  if (!dbEnabled || !isStorable(flag)) return;
+  dirty.add(flag.planetId);
+  if (!dbBusy && !dbRetryMs) scheduleDbSync(80);
+}
+
 /** Debounced disk write — coalesces bursts from WS fan-in. */
 function schedulePersist() {
   if (persistTimer) return;
@@ -161,6 +264,7 @@ export function applyFlagWrite(input) {
   // Replace in place — previous text for this planet is discarded (no history)
   flags.set(planetId, flag);
   schedulePersist();
+  scheduleDbWrite(flag);
   return flag;
 }
 
@@ -202,6 +306,8 @@ export function ingestFlag(flag) {
   }
   flags.set(planetId, next);
   schedulePersist();
+  // Clients re-send every cached flag on connect; only store real changes
+  if (prev?.updatedAt !== updatedAt) scheduleDbWrite(next);
   return next;
 }
 
@@ -212,3 +318,4 @@ export function flagsSyncPayload() {
 
 // Eager load when the relay boots
 loadFlagsFromDisk();
+if (dbEnabled) scheduleDbSync(0);
