@@ -11,6 +11,7 @@ import {
   applyFlagWrite,
   flagsSyncPayload,
   ingestFlag,
+  onFlagsLoaded,
 } from "./flags-store.mjs";
 
 const PORT = Number(process.env.PORT || 43127);
@@ -53,6 +54,8 @@ function send(socket, obj) {
     socket.send(JSON.stringify(obj));
   }
 }
+
+onFlagsLoaded(() => broadcast(JSON.stringify(flagsSyncPayload())));
 
 wss.on("connection", (socket) => {
   send(socket, flagsSyncPayload());

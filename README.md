@@ -9,7 +9,7 @@
 - **3D 유영** — 드래그(터치)로 시야, WASD/화살표·Q/E로 카메라 상대 이동
 - **실시간 공존** — WebSocket 프레즌스(+ BroadcastChannel 폴백)
 - **라운지 포드** — 공간에 흩뿌린 Rest + 아이소메트릭 실내 걷기(바닥·충돌, 날기 없음)
-- **행성·태양 깃발** — 최대 10자, **1분 강제 잠금** 후 덮어쓰기(시간만으로 삭제 안 함), 행성당 현재 깃발만 `data/flags.json`에 저장(이전 문구 히스토리 없음) + WebSocket 동기화
+- **행성·태양 깃발** — 최대 10자, **1분 강제 잠금** 후 덮어쓰기(시간만으로 삭제 안 함), 행성당 현재 깃발만 Supabase에 저장(미설정 시 `data/flags.json`, 이전 문구 히스토리 없음) + WebSocket 동기화
 - 근접 시 **마음(하트) +1** (쿨다운)
 - BGM/SFX · Idle/Move/Rest/Wave · 익명 동일 우주복 · 채팅/랭킹 없음
 
@@ -66,14 +66,24 @@ npm run start:prod   # http + /ws  (PORT 기본 43127)
 | `NODE_VERSION` | `20` | 권장 |
 | `NODE_ENV` | `production` | |
 | `NEXT_PUBLIC_WS_URL` | _(비움)_ | 비우면 자동으로 `wss://<host>/ws` |
+| `SUPABASE_URL` | `https://<ref>.supabase.co` | 깃발 영구 저장용 |
+| `SUPABASE_SECRET_KEY` | `sb_secret_…` | 서버 전용. `NEXT_PUBLIC_` 접두사 금지 |
 | `PORT` | Render가 주입 | 직접 설정하지 말 것 |
 
 ### Free tier 참고
 
 - 약 15분 무접속 후 스핀다운 → 첫 요청이 느릴 수 있음
 - WebSocket도 같은 프로세스가 잠들면 함께 끊김 (재접속 로직이 있음)
-- 깃발은 프로세스 재시작 시 `data/flags.json`에서 복구되지만, Render Free 디스크는 ephemeral이라 인스턴스 교체 시 유실될 수 있음
+- Render Free 디스크는 재시작·재배포·스핀다운 때 지워지므로, 깃발을 보존하려면 아래 Supabase 설정이 필요함
 - 계정·CLI 키가 없으면 Blueprint를 대시보드에서만 적용할 수 있습니다
+
+### 깃발 저장 (Supabase Free)
+
+1. Space Lounge 전용 Supabase 프로젝트를 만들고 SQL Editor에서 `supabase/planet_flags.sql` 실행
+2. **API Keys**의 secret key(`sb_secret_…`)와 프로젝트 URL을 Render 환경변수에 등록
+
+두 값이 없으면 기존처럼 파일에만 저장합니다. Supabase에 연결할 수 없어도 서버는 계속 동작하고, 재연결되면 밀린 깃발을 저장합니다.  
+Free 프로젝트는 1주일 동안 활동이 없으면 일시 중지됩니다. 서버가 깨어 있는 동안 6시간마다 깃발을 다시 읽지만, 서버가 1주일 넘게 잠들어 있으면 대시보드에서 직접 재개해야 할 수 있습니다.
 
 ### Cloudflare tunnel (보조)
 
